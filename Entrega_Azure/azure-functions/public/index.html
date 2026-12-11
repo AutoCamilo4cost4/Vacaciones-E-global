@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vacaciones - E-Global</title>
+</head>
+<body>
+  <p id="status">Conectando con el portal...</p>
+  <script>
+    fetch('/action/yo', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ args: [] })
+    }).then(async response => {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Tu cuenta no tiene acceso.');
+      window.location.replace(result.rol === 'Administrador' ? '/admin' : '/coordinator');
+    }).catch(error => {
+      document.querySelector('#status').textContent = error.message || 'No se pudo validar la sesión.';
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coordinación - Vacaciones</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    *, *::before, *::after { box-sizing:border-box; }
+    body { min-height:100vh; margin:0; background:radial-gradient(ellipse at top,#12376c 0%,#030914 58%); }
+    .panel { background:rgba(10,25,47,.9); border:1px solid rgba(255,255,255,.17); }
+    .field { display:block; width:100%; color:white; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.22); border-radius:.55rem; padding:.65rem .8rem; }
+    .field option { color:#111827; }
+    .button { border:1px solid rgba(255,255,255,.25); border-radius:.55rem; padding:.55rem .85rem; background:#0052CC; color:white; }
+    .button.secondary { background:rgba(255,255,255,.08); }
+    .button:disabled { opacity:.55; }
+    .muted { color:rgba(219,234,254,.72); }
+    .theme-toggle { border:1px solid rgba(255,255,255,.18); border-radius:.3rem; padding:.3rem .55rem; color:inherit; background:rgba(255,255,255,.04); font-size:.75rem; opacity:.75; }
+    .theme-toggle:hover { opacity:1; background:rgba(255,255,255,.1); }
+    body.theme-light { color:#172033 !important; background:#edf2f8 !important; }
+    body.theme-light .panel, body.theme-light .item { color:#172033; background:#fff; border-color:#cbd5e1; }
+    body.theme-light .muted { color:#475569; }
+    body.theme-light .field { color:#172033; background:#fff; border-color:#94a3b8; }
+    body.theme-light .button.secondary, body.theme-light .theme-toggle { color:#172033; background:#f1f5f9; border-color:#cbd5e1; }
+    body.theme-light .theme-toggle:hover { background:#e2e8f0; }
+    body.theme-light .text-green-200 { color:#166534; }
+    body.theme-light .text-red-200 { color:#991b1b; }
+    body.theme-light .text-amber-200 { color:#92400e; }
+    .brand-name { display:block; margin-bottom:.25rem; color:#bfdbfe; font-size:1.1rem; font-weight:750; letter-spacing:.02em; }
+    body.theme-light .brand-name { color:#1d4ed8; }
+    .item { border:1px solid rgba(255,255,255,.15); border-radius:.7rem; padding:1rem; background:rgba(255,255,255,.035); }
+    #notice { position:fixed; z-index:10; bottom:1rem; left:50%; transform:translateX(-50%); width:min(90vw,32rem); padding:.8rem 1rem; border-radius:.75rem; color:#fff !important; font-weight:600; background:#0A192F; border:1px solid rgba(255,255,255,.25); }
+    #notice.error { background:#7f1d1d; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body class="p-4 text-white sm:p-8">
+  <main id="app" class="mx-auto max-w-5xl" hidden>
+    <header class="panel mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
+      <div><span class="brand-name">E-Global</span><h1 class="text-2xl font-bold">Mis vacaciones</h1><p id="userInfo" class="muted mt-1"></p></div>
+      <div class="flex flex-col items-end gap-2">
+        <button id="themeToggle" class="theme-toggle" type="button">Modo día</button>
+        <div class="flex gap-2">
+          <a id="home" class="button secondary" href="/coordinator">Inicio</a>
+          <a id="logout" class="button secondary" href="/.auth/logout?post_logout_redirect_uri=/auth">Cerrar sesión</a>
+        </div>
+      </div>
+    </header>
+    <nav class="mb-5 flex flex-wrap gap-2" aria-label="Secciones">
+      <button class="button" data-tab="new">Nueva solicitud</button>
+      <button class="button secondary" data-tab="mine">Mis solicitudes</button>
+    </nav>
+    <section id="view" class="panel min-h-72 rounded-2xl p-5 sm:p-7"></section>
+  </main>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <script>
+    const $ = selector => document.querySelector(selector);
+    let token = null, me = null, noticeTimer;
+    function reportClientError(message) {
+      console.error('Error en Coordinador:', message);
+    }
+    window.addEventListener('error', event => reportClientError(event.message));
+    window.addEventListener('unhandledrejection', event =>
+      reportClientError(event.reason && event.reason.message || event.reason || 'Promesa rechazada'));
+    const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function notify(text, error) {
+      const note = $('#notice'); note.textContent = text; note.className = error ? 'error' : '';
+      note.style.setProperty('color', '#fff', 'important');
+      note.hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { note.hidden = true; }, 5000);
+    }
+    function call(name, ...args) {
+      return fetch(`/action/${encodeURIComponent(name)}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ args })
+      }).then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'La solicitud no pudo completarse.');
+        return result;
+      });
+    }
+    function go(page) { window.location.href = page === 'admin' ? '/admin' : page === 'coordinator' ? '/coordinator' : '/auth'; }
+    async function start() {
+      try { me = await call('yo'); } catch (error) { go('auth'); return; }
+      if (me.rol !== 'Coordinador') { go('admin'); return; }
+      $('#app').hidden = false;
+      $('#userInfo').textContent = `${me.nombre} · ${me.rol}`;
+      configureTheme();
+      document.querySelector('nav').onclick = event => {
+        const button = event.target.closest('[data-tab]');
+        if (button) openTab(button.dataset.tab).catch(error => notify(error.message || 'No se pudo abrir la sección.', true));
+      };
+      $('#logout').onclick = event => {
+        event.preventDefault();
+        window.location.assign('/.auth/logout?post_logout_redirect_uri=/auth');
+      };
+      await openTab('new');
+    }
+    function configureTheme() {
+      const key = 'vacaciones-theme';
+      const apply = () => {
+        const light = localStorage.getItem(key) === 'light';
+        document.body.classList.toggle('theme-light', light);
+        $('#themeToggle').textContent = light ? 'Modo noche' : 'Modo día';
+      };
+      apply();
+      $('#themeToggle').onclick = () => {
+        localStorage.setItem(key, document.body.classList.contains('theme-light') ? 'dark' : 'light');
+        apply();
+      };
+    }
+    async function openTab(tab) {
+      document.querySelectorAll('[data-tab]').forEach(button =>
+        button.classList.toggle('secondary', button.dataset.tab !== tab));
+      $('#view').innerHTML = '<p class="muted">Cargando...</p>';
+      if (tab === 'new') await requestForm();
+      else await requestHistory();
+    }
+    async function requestForm(editItem) {
+      const editing = Boolean(editItem);
+      $('#view').innerHTML = `<h2 class="mb-2 text-xl font-bold">${editing ? 'Modificar solicitud aprobada' : 'Nueva solicitud'}</h2>
+        ${me.saldo !== null ? `<p class="muted mb-5">Saldo disponible: ${esc(me.saldo)} días hábiles.</p>` : ''}
+        <form id="requestForm" class="grid gap-4 sm:grid-cols-2">
+          <label>Persona a reemplazar<input class="field mt-1" name="personaReemplazada" maxlength="120" value="${esc(editItem && editItem.personaReemplazada)}" required></label>
+          <label>Proyecto<input class="field mt-1" name="proyecto" maxlength="120" value="${esc(editItem && editItem.centro)}" required></label>
+          <label>Tipo<input class="field mt-1" value="Vacaciones" readonly></label>
+          <input type="hidden" name="tipo" value="Vacaciones">
+          <label>Desde<input class="field mt-1" type="date" name="desde" value="${esc(editItem && editItem.desde)}" required></label>
+          <label>Hasta<input class="field mt-1" type="date" name="hasta" value="${esc(editItem && editItem.hasta)}" required></label>
+          <label>Días hábiles de inducción<input class="field mt-1" type="number" name="diasInduccion" min="0" max="60" step="1" value="${esc(editItem ? editItem.diasInduccion : 0)}" required></label>
+          <label class="sm:col-span-2">Título<input class="field mt-1" name="titulo" maxlength="120" value="${esc(editItem && editItem.titulo)}" required></label>
+          <label class="sm:col-span-2">Detalle<textarea class="field mt-1" name="detalle" maxlength="500" rows="3">${esc(editItem && editItem.detalle)}</textarea></label>
+          <p class="muted text-sm sm:col-span-2">El proyecto puede escribirse libremente. El administrador asignará un técnico o empleado disponible; los días de inducción reservan al reemplazo antes del inicio.</p>
+          ${editing ? '<p class="muted text-sm sm:col-span-2">Al guardar, la aprobación actual se anula y la solicitud vuelve a administración para una nueva aprobación.</p>' : ''}
+          <button class="button sm:col-span-2" type="submit">${editing ? 'Guardar cambios y reenviar a aprobación' : 'Enviar solicitud'}</button>
+        </form>`;
+      $('#requestForm').onsubmit = async event => {
+        event.preventDefault();
+        const button = event.currentTarget.querySelector('button[type=submit]');
+        button.disabled = true;
+        try {
+          const data = Object.fromEntries(new FormData(event.currentTarget));
+          const result = editing
+            ? await call('modificarSolicitud', editItem.id, data)
+            : await call('crear', data);
+          notify(editing
+            ? result.correoEnviado === false
+              ? 'Cambios guardados y solicitud pendiente de aprobación, pero no se pudo avisar por correo al administrador.'
+              : `Cambios guardados. La solicitud volvió a aprobación (${result.dias} días hábiles).`
+            : result.correoEnviado === false
+              ? `Solicitud enviada: ${result.dias} días hábiles. No se envió aviso por correo.`
+              : `Solicitud enviada: ${result.dias} días hábiles.`,
+            result.correoEnviado === false);
+          me = await call('yo');
+          await openTab('mine');
+        } catch (error) { button.disabled = false; notify(error.message || 'No se pudo enviar la solicitud.', true); }
+      };
+    }
+    async function requestHistory() {
+      const items = await call('mias');
+      $('#view').innerHTML = `<h2 class="mb-4 text-xl font-bold">Mis solicitudes</h2>` +
+        (items.length ? `<div class="grid gap-3">${items.map((item, index) => `<article class="item">
+          <div class="flex flex-wrap items-center justify-between gap-2"><strong>${esc(item.titulo)}</strong>
+            <span class="${item.estado === 'Aprobado' ? 'text-green-200' : item.estado === 'Rechazado' ? 'text-red-200' : 'text-amber-200'}">${esc(item.estado)}</span></div>
+          <p class="muted mt-2">${esc(item.centro)} · ${esc(item.tipo)} · ${esc(item.desde)} al ${esc(item.hasta)}</p>
+          ${item.personaReemplazada ? `<p class="muted">Persona a reemplazar: ${esc(item.personaReemplazada)}</p>` : ''}
+          <p class="muted">${esc(item.dias)} días hábiles</p>
+          ${item.reemplazo ? `<p class="muted">Reemplazo asignado: ${esc(item.reemplazo)}</p>` : ''}
+          ${item.diasInduccion ? `<p class="muted">Inducción del reemplazo: ${esc(item.diasInduccion)} días hábiles previos.</p>` : ''}
+          ${item.detalle ? `<p class="mt-2">${esc(item.detalle)}</p>` : ''}
+          ${item.estado === 'Pendiente' ? `<button class="button secondary mt-3" data-cancel="${index}">Cancelar solicitud</button>` : ''}
+          ${item.estado === 'Aprobado' ? `<button class="button secondary mt-3" data-edit="${index}">Modificar solicitud</button>` : ''}
+        </article>`).join('')}</div>` : '<p class="muted">Todavía no has enviado solicitudes.</p>');
+      $('#view').onclick = async event => {
+        const cancelButton = event.target.closest('[data-cancel]');
+        const editButton = event.target.closest('[data-edit]');
+        if (editButton) {
+          await requestForm(items[Number(editButton.dataset.edit)]);
+          document.querySelectorAll('[data-tab]').forEach(button =>
+            button.classList.toggle('secondary', button.dataset.tab !== 'new'));
+          return;
+        }
+        if (cancelButton) {
+          cancelButton.disabled = true;
+          try {
+            await call('cancelar', items[Number(cancelButton.dataset.cancel)].id);
+            notify('Solicitud cancelada.');
+            await requestHistory();
+          } catch (error) { cancelButton.disabled = false; notify(error.message || 'No se pudo cancelar la solicitud.', true); }
+        }
+      };
+    }
+    start().catch(error => notify(error.message || 'No se pudo cargar la página.', true));
+  </script>
+</body>
+</html>

@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administración - Vacaciones</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: radial-gradient(ellipse at top, #12376c 0%, #030914 58%); }
+    .panel { background:rgba(10,25,47,.9); border:1px solid rgba(255,255,255,.17); }
+    .field { width:100%; color:white; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.22); border-radius:.55rem; padding:.65rem .8rem; }
+    .field option { color:#111827; }
+    .button { border:1px solid rgba(255,255,255,.25); border-radius:.55rem; padding:.55rem .85rem; background:#0052CC; color:white; }
+    .button.secondary { background:rgba(255,255,255,.08); }
+    .button:disabled { opacity:.55; }
+    .muted { color:rgba(219,234,254,.72); }
+    .brand-name { display:block; margin-bottom:.25rem; color:#bfdbfe; font-size:1.1rem; font-weight:750; letter-spacing:.02em; }
+    body.theme-light .brand-name { color:#1d4ed8; }
+    .item { border:1px solid rgba(255,255,255,.15); border-radius:.7rem; padding:1rem; background:rgba(255,255,255,.035); }
+    #notice { position:fixed; z-index:10; bottom:1rem; left:50%; transform:translateX(-50%); width:min(90vw,32rem); padding:.8rem 1rem; border-radius:.75rem; color:#fff !important; font-weight:600; background:#0A192F; border:1px solid rgba(255,255,255,.25); }
+    #notice.error { background:#7f1d1d; }
+    #printReport { display:none; }
+    @media print {
+      body * { visibility:hidden !important; }
+      #printReport, #printReport * { visibility:visible !important; }
+      #printReport { display:block; position:absolute; inset:0; padding:1rem; color:#111; background:#fff; font:12px Arial,sans-serif; }
+      #printReport h2 { margin:0 0 .4rem; font-size:20px; }
+      #printReport table { width:100%; border-collapse:collapse; }
+      #printReport th, #printReport td { border:1px solid #999; padding:5px; text-align:left; }
+      #printReport th { background:#eee; }
+    }
+      body.theme-light { color:#172033 !important; background:#edf2f8 !important; }
+      body.theme-light .panel, body.theme-light .item { color:#172033; background:#fff; border-color:#cbd5e1; }
+      body.theme-light .muted { color:#475569; }
+      body.theme-light .field { color:#172033; background:#fff; border-color:#94a3b8; }
+      body.theme-light .button.secondary { color:#172033; background:#e2e8f0; border-color:#cbd5e1; }
+      body.theme-light .text-amber-200 { color:#92400e; }
+      body.theme-light .text-green-200 { color:#166534; }
+      body.theme-light .text-red-200 { color:#991b1b; }
+      .theme-toggle { border:1px solid rgba(255,255,255,.18); border-radius:.3rem; padding:.3rem .55rem; color:inherit; background:rgba(255,255,255,.04); font-size:.75rem; opacity:.75; }
+      .theme-toggle:hover { opacity:1; background:rgba(255,255,255,.1); }
+      body.theme-light .theme-toggle { color:#172033; background:#f1f5f9; border-color:#cbd5e1; }
+      body.theme-light .theme-toggle:hover { background:#e2e8f0; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body class="min-h-screen p-4 text-white sm:p-8">
+  <main id="app" class="mx-auto max-w-6xl" hidden>
+    <header class="panel mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
+      <div><span class="brand-name">E-Global</span><h1 class="text-2xl font-bold">Administración de vacaciones</h1><p id="userInfo" class="muted mt-1"></p></div>
+      <div class="flex flex-col items-end gap-2"><button id="themeToggle" class="theme-toggle" type="button">Modo día</button><div class="flex flex-wrap gap-2"><a id="home" class="button secondary" href="/admin">Inicio</a><a id="logout" class="button secondary" href="/.auth/logout?post_logout_redirect_uri=/auth">Cerrar sesión</a></div></div>
+    </header>
+    <nav id="tabs" class="mb-5 flex flex-wrap gap-2" aria-label="Secciones de administración"></nav>
+    <section id="view" class="panel min-h-72 rounded-2xl p-5 sm:p-7"></section>
+  </main>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <script>
+    const $ = selector => document.querySelector(selector);
+    let token = null, me = null, toastTimer, requestFilter = 'all';
+    function reportClientError(message) {
+      console.error('Error en Admin:', message);
+    }
+    window.addEventListener('error', event => reportClientError(event.message));
+    window.addEventListener('unhandledrejection', event =>
+      reportClientError(event.reason && event.reason.message || event.reason || 'Promesa rechazada'));
+    const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function notify(text, error) {
+      const note = $('#notice'); note.textContent = text; note.className = error ? 'error' : '';
+      note.style.setProperty('color', '#fff', 'important');
+      note.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { note.hidden = true; }, 5000);
+    }
+    function call(name, ...args) {
+      return fetch(`/action/${encodeURIComponent(name)}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ args })
+      }).then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'La solicitud no pudo completarse.');
+        return result;
+      });
+    }
+    function go(page) { window.location.href = page === 'admin' ? '/admin' : page === 'coordinator' ? '/coordinator' : '/auth'; }
+    async function start() {
+      try { me = await call('yo'); } catch (error) { go('auth'); return; }
+      if (me.rol !== 'Administrador') { go('coordinator'); return; }
+      $('#app').hidden = false;
+      $('#userInfo').textContent = `${me.nombre} · Administrador`;
+      configureTheme();
+      const tabs = [['requests', 'Solicitudes'], ['accounts', 'Coordinadores'], ['staff', 'Reemplazos'], ['report', 'Informe de reemplazos']];
+      $('#tabs').innerHTML = tabs.map(([id, label], i) =>
+        `<button class="button ${i ? 'secondary' : ''}" data-tab="${id}">${label}</button>`).join('');
+      $('#tabs').onclick = event => {
+        const button = event.target.closest('[data-tab]');
+        if (button) openTab(button.dataset.tab).catch(error => notify(error.message || 'No se pudo abrir la sección.', true));
+      };
+      $('#logout').onclick = event => {
+        event.preventDefault();
+        window.location.assign('/.auth/logout?post_logout_redirect_uri=/auth');
+      };
+      await openTab('requests');
+    }
+    function configureTheme() {
+      const key = 'vacaciones-theme';
+      const apply = () => {
+        const light = localStorage.getItem(key) === 'light';
+        document.body.classList.toggle('theme-light', light);
+        $('#themeToggle').textContent = light ? 'Modo noche' : 'Modo día';
+      };
+      apply();
+      $('#themeToggle').onclick = () => {
+        localStorage.setItem(key, document.body.classList.contains('theme-light') ? 'dark' : 'light');
+        apply();
+      };
+    }
+    async function openTab(name) {
+      document.querySelectorAll('#tabs [data-tab]').forEach(button =>
+        button.classList.toggle('secondary', button.dataset.tab !== name));
+      $('#view').innerHTML = '<p class="muted">Cargando...</p>';
+      if (name === 'requests') await requestsPage();
+      else if (name === 'accounts') await accountsPage();
+      else if (name === 'staff') await staffPage();
+      else if (name === 'report') await reportPage();
+      else throw new Error('Sección no válida.');
+    }
+    function currentMonth() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    }
+    function csvCell(value) {
+      let text = String(value == null ? '' : value);
+      if (/^[=+\-@]/.test(text)) text = "'" + text;
+      return '"' + text.replace(/"/g, '""') + '"';
+    }
+    async function reportPage() {
+      const firstDay = `${currentMonth()}-01`;
+      const today = new Date();
+      const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      const defaultEnd = `${lastDay.getFullYear()}-${String(lastDay.getMonth() + 1).padStart(2, '0')}-${String(lastDay.getDate()).padStart(2, '0')}`;
+      $('#view').innerHTML = `<h2 class="mb-2 text-xl font-bold">Informe de reemplazos</h2>
+        <p class="muted mb-5">Muestra los reemplazos aprobados cuyo período de inducción o vacaciones se cruza con el rango seleccionado.</p>
+        <form id="reportForm" class="mb-5 flex flex-wrap items-end gap-3">
+          <label>Desde<input class="field mt-1" type="date" name="desde" value="${firstDay}" required></label>
+          <label>Hasta<input class="field mt-1" type="date" name="hasta" value="${defaultEnd}" required></label>
+          <button class="button" type="submit">Consultar</button>
+          <button class="button secondary" type="button" data-export="csv" disabled>Exportar Excel (CSV)</button>
+          <button class="button secondary" type="button" data-export="pdf" disabled>Exportar PDF</button>
+        </form><div id="reportContent" class="muted">Selecciona un rango de fechas.</div>
+        <div id="printReport"></div>`;
+      const form = $('#reportForm');
+      const loadReport = async (from, to) => {
+        const content = $('#reportContent');
+        content.textContent = 'Cargando informe...';
+        const result = await call('informeMensualReemplazos', from, to);
+        const columns = ['Creada el', 'Persona reemplazada', 'Proyecto', 'Empleado asignado', 'Coordinador', 'Inicio inducción', 'Desde', 'Hasta', 'Días de inducción'];
+        const rows = result.filas;
+        const table = rows.length ? `<div class="overflow-x-auto"><table class="w-full border-collapse text-left text-sm">
+          <thead><tr>${columns.map(column => `<th class="border border-white/20 p-2">${esc(column)}</th>`).join('')}</tr></thead>
+          <tbody>${rows.map(row => `<tr>${[row.creado, row.personaReemplazada, row.proyecto, row.reemplazo, row.coordinador, row.desdeReserva, row.desde, row.hasta, row.diasInduccion]
+            .map(value => `<td class="border border-white/20 p-2">${esc(value)}</td>`).join('')}</tr>`).join('')}</tbody>
+          </table></div>` : '<p class="muted">No hay reemplazos aprobados en este período.</p>';
+        const range = `${result.desde} al ${result.hasta}`;
+        content.innerHTML = `<p class="muted mb-3">${rows.length} asignación(es) aprobada(s) entre ${esc(range)}.</p>${table}`;
+        $('#printReport').innerHTML = `<h2>Informe de reemplazos</h2><p>Período: ${esc(range)} · ${rows.length} asignación(es)</p>${rows.length ? `<table><thead><tr>${columns.map(column => `<th>${esc(column)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${[row.creado, row.personaReemplazada, row.proyecto, row.reemplazo, row.coordinador, row.desdeReserva, row.desde, row.hasta, row.diasInduccion].map(value => `<td>${esc(value)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p>No hay reemplazos aprobados en este período.</p>'}`;
+        document.querySelectorAll('[data-export]').forEach(button => { button.disabled = false; });
+        return { period: `${result.desde}-${result.hasta}`, columns: columns, rows: rows };
+      };
+      form.onsubmit = async event => {
+        event.preventDefault();
+        try { await loadReport(form.elements.desde.value, form.elements.hasta.value); }
+        catch (error) { notify(error.message || 'No se pudo generar el informe.', true); }
+      };
+      $('#view').onclick = async event => {
+        const button = event.target.closest('[data-export]');
+        if (!button) return;
+        button.disabled = true;
+        try {
+          const result = await loadReport(form.elements.desde.value, form.elements.hasta.value);
+          if (button.dataset.export === 'pdf') { window.print(); return; }
+          const rows = result.rows.map(row => [
+            row.creado, row.personaReemplazada, row.proyecto, row.reemplazo, row.coordinador,
+            row.desdeReserva, row.desde, row.hasta, row.diasInduccion
+          ]);
+          const csv = '\uFEFF' + [result.columns, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n');
+          const link = document.createElement('a');
+          const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+          link.href = url;
+          link.download = `informe-reemplazos-${result.period}.csv`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          notify(error.message || 'No se pudo exportar el informe.', true);
+        } finally { button.disabled = false; }
+      };
+      await loadReport(form.elements.desde.value, form.elements.hasta.value);
+    }
+    async function requestsPage(filter = requestFilter) {
+      requestFilter = filter;
+      const items = await call('porGestionar');
+      const filtered = items.filter(item => filter === 'all' ||
+        (filter === 'unassigned' && item.estado === 'Pendiente') ||
+        (filter === 'assigned' && item.estado === 'Aprobado' && item.reemplazoId));
+      const pending = filtered.filter(item => item.estado === 'Pendiente');
+      const other = filtered.filter(item => item.estado !== 'Pendiente');
+      const renderAvailability = (index, data) => {
+        const select = $('#view').querySelector(`[data-replacement="${index}"]`);
+        const info = $('#view').querySelector(`[data-assignment-info="${index}"]`);
+        const requestedPeriod = $('#view').querySelector(`[data-requested-period="${index}"]`);
+        const approve = $('#view').querySelector(`[data-resolve="Aprobado"][data-index="${index}"]`);
+        const people = data.people;
+        const usable = people.filter(person => person.disponible);
+        requestedPeriod.textContent = `Período reservado al reemplazo: ${data.desdeReserva} al ${data.hasta}.`;
+        select.innerHTML = `<option value="">${usable.length ? 'Selecciona un reemplazo disponible' : 'No hay reemplazos disponibles para estas fechas'}</option>` +
+          usable.map(person => `<option value="${esc(person.id)}">${esc(person.nombre)}</option>`).join('');
+        approve.disabled = usable.length === 0;
+        info.innerHTML = people.map(person => `<p class="mt-1"><strong>${esc(person.nombre)}:</strong> ${
+          person.asignaciones.length
+            ? person.asignaciones.map(assignment => `${esc(assignment.persona)} · ${esc(assignment.centro)} · ${esc(assignment.desdeReserva)} al ${esc(assignment.hasta)}${assignment.diasInduccion ? ` (inducción: ${esc(assignment.diasInduccion)} días hábiles)` : ''}`).join('<br>')
+            : 'Sin asignaciones aprobadas'
+        }</p>`).join('') || '<p>No hay personal activo registrado.</p>';
+      };
+      const showAvailabilityError = (index, error) => {
+        const select = $('#view').querySelector(`[data-replacement="${index}"]`);
+        const info = $('#view').querySelector(`[data-assignment-info="${index}"]`);
+        const period = $('#view').querySelector(`[data-requested-period="${index}"]`);
+        const message = error && error.message ? error.message : 'No se pudo cargar la disponibilidad.';
+        period.textContent = 'No se pudo calcular el período reservado.';
+        select.innerHTML = '<option value="">Disponibilidad no cargada</option>';
+        info.textContent = message;
+      };
+      $('#view').innerHTML = `<h2 class="mb-4 text-xl font-bold">Solicitudes de vacaciones</h2>
+        <div class="mb-5 flex flex-wrap gap-2" aria-label="Filtrar solicitudes">
+          <button class="button ${filter === 'all' ? '' : 'secondary'}" data-filter="all">Todas</button>
+          <button class="button ${filter === 'unassigned' ? '' : 'secondary'}" data-filter="unassigned">Por asignar</button>
+          <button class="button ${filter === 'assigned' ? '' : 'secondary'}" data-filter="assigned">Asignadas</button>
+        </div>` +
+        (pending.length ? `<div class="grid gap-4">${pending.map((item, index) => {
+          return `<article class="item"><div class="flex flex-wrap justify-between gap-2">
+            <h3 class="font-semibold">${esc(item.titulo)}</h3><span class="text-amber-200">Pendiente</span></div>
+            <p class="muted mt-2">Coordinador: ${esc(item.nombre)}</p>
+            <p class="muted">Persona a reemplazar: ${esc(item.personaReemplazada || 'No especificada')}</p>
+            <p class="muted">Proyecto: ${esc(item.centro)} · ${esc(item.tipo)}</p>
+            <p class="muted">${esc(item.desde)} al ${esc(item.hasta)} · ${esc(item.dias)} días hábiles</p>
+            <p class="muted">Inducción solicitada: ${esc(item.diasInduccion)} días hábiles antes del inicio.</p>
+            ${item.detalle ? `<p class="mt-2">${esc(item.detalle)}</p>` : ''}
+            <p class="muted text-sm" data-requested-period="${index}">Calculando período reservado...</p>
+            <label class="mt-3 block text-sm">Técnico o empleado que reemplaza
+              <select class="field mt-1" data-replacement="${index}">
+                <option value="">Cargando disponibilidad...</option>
+              </select>
+            </label>
+            <details class="muted mt-3 text-sm"><summary class="cursor-pointer">Asignaciones aprobadas del personal</summary>
+              <div class="mt-2" data-assignment-info="${index}">Cargando asignaciones...</div>
+            </details>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <button class="button" data-resolve="Aprobado" data-index="${index}" disabled>Aprobar y asignar</button>
+              <button class="button secondary" data-resolve="Rechazado" data-index="${index}">Rechazar</button>
+            </div></article>`;
+        }).join('')}</div>` : '<p class="muted">No hay solicitudes pendientes.</p>') +
+        (filter === 'all' ? `<h2 class="mb-3 mt-8 text-lg font-semibold">Historial de decisiones</h2>` : '') +
+        (other.length ? `<div class="grid gap-3">${other.map(item => `<article class="item">
+          <div class="flex flex-wrap justify-between gap-2"><strong>${esc(item.titulo)}</strong><span>${esc(item.estado)}</span></div>
+          <p class="muted mt-2">${esc(item.nombre)} · reemplaza a ${esc(item.personaReemplazada || 'persona no especificada')} · ${esc(item.centro)} · ${esc(item.desde)} al ${esc(item.hasta)}</p>
+          ${item.reemplazo ? `<p class="muted">Reemplazo: ${esc(item.reemplazo)}</p>` : ''}
+          ${item.diasInduccion ? `<p class="muted">Inducción: ${esc(item.diasInduccion)} días hábiles previos.</p>` : ''}</article>`).join('')}</div>` :
+          (filter === 'all' ? '<p class="muted">Todavía no hay decisiones.</p>' : '')) +
+        (!pending.length && !other.length ? `<p class="muted">${filter === 'assigned' ? 'No hay solicitudes asignadas.' : filter === 'unassigned' ? 'No hay solicitudes por asignar.' : 'No hay solicitudes registradas.'}</p>` : '');
+      $('#view').onclick = async event => {
+        const filterButton = event.target.closest('[data-filter]');
+        if (filterButton) {
+          await requestsPage(filterButton.dataset.filter);
+          return;
+        }
+        const button = event.target.closest('[data-resolve]');
+        if (!button) return;
+        const item = pending[Number(button.dataset.index)];
+        const select = $('#view').querySelector(`[data-replacement="${button.dataset.index}"]`);
+        const state = button.dataset.resolve;
+        if (state === 'Aprobado' && !select.value) { notify('Selecciona a la persona que cubrirá la solicitud.', true); return; }
+        button.disabled = true;
+        try {
+          const result = await call('resolver', item.id, state, state === 'Aprobado' ? select.value : '');
+          notify(result.correoEnviado === false ? 'Decisión guardada, pero no se pudo enviar el correo al coordinador.' :
+            state === 'Aprobado' ? 'Solicitud aprobada y reemplazo asignado. Se notificó al coordinador.' : 'Solicitud rechazada. Se notificó al coordinador.',
+            result.correoEnviado === false);
+          await requestsPage();
+        } catch (error) { button.disabled = false; notify(error.message || 'No se pudo resolver la solicitud.', true); }
+      };
+      await Promise.all(pending.map(async (item, index) => {
+        try {
+          const data = await call('disponibilidadReemplazos', item.id);
+          renderAvailability(index, data);
+        } catch (error) {
+          showAvailabilityError(index, error);
+          console.error('No se pudo cargar disponibilidad para la solicitud ' + item.id, error);
+        }
+      }));
+    }
+    async function accountsPage() {
+      const users = await call('usuarios');
+      const coordinators = users.filter(user => user.rol === 'Coordinador');
+      const centers = me.centros || [];
+      $('#view').innerHTML = `<h2 class="mb-2 text-xl font-bold">Cuentas de coordinador</h2>
+        <p class="muted mb-5">Autoriza usuarios con cuentas corporativas de Microsoft Entra. No se crean ni almacenan contraseñas en este portal.</p>
+        <form id="accountForm" class="mb-7 grid gap-4 sm:grid-cols-2">
+          <label>Correo<input class="field mt-1" name="correo" type="email" autocomplete="off" required></label>
+          <label>Nombre<input class="field mt-1" name="nombre" required></label>
+          <label class="sm:col-span-2">Centros de costo (separados por punto y coma)
+            <input class="field mt-1" name="centros" placeholder="Centro Norte; Centro Sur" required></label>
+          <label class="flex items-center gap-2"><input name="activo" type="checkbox" checked> Acceso al portal activo</label>
+          <button class="button sm:col-span-2" type="submit">Crear coordinador</button>
+        </form><h3 class="mb-3 text-lg font-semibold">Coordinadores registrados (${coordinators.length})</h3>
+        <div class="grid gap-3">${coordinators.map((user, i) => `<article class="item">
+          <div class="flex flex-wrap items-center justify-between gap-2"><strong>${esc(user.nombre)}</strong>
+            <span class="${user.activo ? 'text-green-200' : 'text-red-200'}">${user.activo ? 'Activo' : 'Inactivo'}</span></div>
+          <p class="muted mt-1">${esc(user.correo)} · ${esc(user.centros || 'Sin centro asignado')}</p>
+          <p class="muted text-sm">Inicio de sesión administrado por Microsoft Entra.</p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button class="button secondary" data-edit="${i}">Editar cuenta</button>
+          </div></article>`).join('') || '<p class="muted">Aún no hay coordinadores.</p>'}</div>`;
+      const form = $('#accountForm');
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const button = form.querySelector('button[type=submit]');
+        button.disabled = true;
+        try {
+          const data = Object.fromEntries(new FormData(form));
+          data.activo = form.elements.activo.checked;
+          await call('guardarUsuario', { ...data, rol: 'Coordinador' });
+          notify('Cuenta de coordinador autorizada para Microsoft Entra.');
+          await accountsPage();
+        } catch (error) { button.disabled = false; notify(error.message || 'No se pudo guardar la cuenta.', true); }
+      };
+      $('#view').onclick = event => {
+        const edit = event.target.closest('[data-edit]');
+        if (!edit) return;
+        const user = coordinators[Number(edit.dataset.edit)];
+        form.elements.correo.value = user.correo;
+        form.elements.correo.readOnly = true;
+        form.elements.nombre.value = user.nombre;
+        form.elements.centros.value = user.centros || '';
+        form.elements.activo.checked = user.activo;
+        form.querySelector('button[type=submit]').textContent = 'Guardar cambios';
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+    }
+    async function staffPage() {
+      const people = await call('personal');
+      $('#view').innerHTML = `<h2 class="mb-2 text-xl font-bold">Personal de reemplazo</h2>
+        <p class="muted mb-5">El personal pertenece al área de Maite y puede cubrir distintos proyectos. Solo se ofrece para asignación cuando está libre durante toda la inducción y las vacaciones. Al retirar una persona se conserva su historial.</p>
+        <form id="staffForm" class="mb-7 grid gap-4 sm:grid-cols-2">
+          <input name="id" type="hidden">
+          <label>Nombre<input class="field mt-1" name="nombre" required></label>
+          <p class="muted self-center">Área: Maite</p>
+          <label class="flex items-center gap-2"><input name="activo" type="checkbox" checked> Activo para reemplazos</label>
+          <button class="button" type="submit">Guardar persona</button>
+        </form><div class="grid gap-3">${people.map((person, i) => `<article class="item flex flex-wrap items-center justify-between gap-3">
+          <div><strong>${esc(person.nombre)}</strong><p class="muted">Área Maite · ${person.activo ? 'Activo' : 'Retirado'}</p></div>
+          <div class="flex gap-2"><button class="button secondary" data-person="${i}">Editar</button>
+            <button class="button secondary" data-toggle-person="${i}">${person.activo ? 'Retirar' : 'Reactivar'}</button></div></article>`).join('') ||
+          '<p class="muted">Aún no hay personas registradas.</p>'}</div>`;
+      const form = $('#staffForm');
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const button = form.querySelector('button[type=submit]');
+        button.disabled = true;
+        const data = Object.fromEntries(new FormData(form));
+        data.activo = form.elements.activo.checked;
+        try {
+          await call('guardarPersonal', data);
+          notify('Persona de reemplazo guardada.');
+          await staffPage();
+        } catch (error) { button.disabled = false; notify(error.message || 'No se pudo guardar la persona.', true); }
+      };
+      $('#view').onclick = async event => {
+        const toggle = event.target.closest('[data-toggle-person]');
+        const button = event.target.closest('[data-person]');
+        if (toggle) {
+          const person = people[Number(toggle.dataset.togglePerson)];
+          toggle.disabled = true;
+          try {
+            await call('guardarPersonal', { id: person.id, nombre: person.nombre, activo: !person.activo });
+            notify(person.activo ? 'Persona retirada; sus asignaciones históricas se conservaron.' : 'Persona reactivada.');
+            await staffPage();
+          } catch (error) { toggle.disabled = false; notify(error.message || 'No se pudo actualizar la persona.', true); }
+          return;
+        }
+        if (!button) return;
+        const person = people[Number(button.dataset.person)];
+        form.elements.id.value = person.id;
+        form.elements.nombre.value = person.nombre;
+        form.elements.activo.checked = person.activo;
+        form.querySelector('button[type=submit]').textContent = 'Guardar cambios';
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+    }
+    start().catch(error => notify(error.message || 'No se pudo cargar el panel.', true));
+  </script>
+</body>
+</html>

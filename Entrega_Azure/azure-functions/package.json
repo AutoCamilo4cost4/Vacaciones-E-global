@@ -1,0 +1,16 @@
+{
+  "name": "eglobal-vacaciones-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/app.js",
+  "scripts": {
+    "start": "func start",
+    "build": "node --check src/app.js && node --check src/auth.js && node --check src/db.js && node --check src/date-utils.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.6.0",
+    "mssql": "^11.0.1"
+  }
+}

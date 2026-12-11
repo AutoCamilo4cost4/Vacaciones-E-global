@@ -1,0 +1,15 @@
+@{
+    TenantId         = 'PEGAR_TENANT_ID_AQUI'
+    SubscriptionId   = 'PEGAR_SUBSCRIPTION_ID_AQUI'
+    ClientId         = 'PEGAR_CLIENT_ID_AQUI'
+    AdminEmail       = 'PEGAR_CORREO_ADMIN@e-global.com.co'
+    AdminName        = 'NOMBRE_ADMINISTRADOR'
+    AdminObjectId    = ''
+    SqlClientIp      = 'PEGAR_IP_PUBLICA_AQUI'
+    ResourceGroup    = 'RG-VACACIONES'
+    Location         = 'eastus'
+    AppName          = 'eglobal-vacaciones'
+    EnvironmentName  = 'prod'
+    SqlAdminUsername = 'vacaciones_admin'
+    SqlDatabaseName  = 'Vacaciones'
+}
